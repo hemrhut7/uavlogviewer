@@ -269,6 +269,7 @@ class ParsedLog:
     text_messages: List[Dict[str, Any]] = field(default_factory=list)
     field_tree: Dict[str, List[str]] = field(default_factory=dict)
     estimated_rates: Dict[str, float] = field(default_factory=dict)
+    message_counts: Dict[str, int] = field(default_factory=dict)
     total_log_duration: float = 0.0
 
     def get_data_rate(self, msg_type: str) -> float:

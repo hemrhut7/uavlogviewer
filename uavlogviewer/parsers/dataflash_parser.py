@@ -192,24 +192,31 @@ class DataflashParser(BaseParser):
         parsed.field_tree = field_tree
         parsed.total_log_duration = total_duration
 
-        # Compute estimated rates for all types in field_tree
-        if total_duration > 0:
-            for tname, tid in mlog.name_to_id.items():
-                if tid < len(mlog.offsets):
-                    count = len(mlog.offsets[tid])
-                    if count > 1:
-                        if tname in instances_by_type:
-                            inst_col, u_insts = instances_by_type[tname]
-                            rate = (count / max(1, len(u_insts))) / total_duration
-                            for u in u_insts:
-                                try:
-                                    u_f = float(u)
-                                    inst_str = f"[{int(u_f)}]" if u_f.is_integer() else f"[{u_f}]"
-                                except (ValueError, TypeError):
-                                    inst_str = f"[{u}]"
-                                parsed.estimated_rates[f"{tname}{inst_str}"] = rate
-                        else:
-                            parsed.estimated_rates[tname] = count / total_duration
+        # Compute estimated rates and raw message counts for all types in field_tree
+        for tname, tid in mlog.name_to_id.items():
+            if tid < len(mlog.offsets):
+                count = len(mlog.offsets[tid])
+                if count <= 0:
+                    continue
+                if tname in instances_by_type:
+                    inst_col, u_insts = instances_by_type[tname]
+                    n_insts = max(1, len(u_insts))
+                    est_count = max(1, round(count / n_insts))
+                    rate = (count / n_insts) / total_duration if total_duration > 0 else 0.0
+                    for u in u_insts:
+                        try:
+                            u_f = float(u)
+                            inst_str = f"[{int(u_f)}]" if u_f.is_integer() else f"[{u_f}]"
+                        except (ValueError, TypeError):
+                            inst_str = f"[{u}]"
+                        key = f"{tname}{inst_str}"
+                        parsed.message_counts[key] = est_count
+                        if count > 1 and total_duration > 0:
+                            parsed.estimated_rates[key] = rate
+                else:
+                    parsed.message_counts[tname] = count
+                    if count > 1 and total_duration > 0:
+                        parsed.estimated_rates[tname] = count / total_duration
 
         # Compact mlog.offsets into numpy arrays to reduce memory footprint
         for tid in range(len(mlog.offsets)):
@@ -280,6 +287,7 @@ class DataflashParser(BaseParser):
                         t_arr = np.arange(len(sub_df), dtype=np.float64)
 
                     parsed.timestamps[sub_mtype] = t_arr
+                    parsed.message_counts[sub_mtype] = len(t_arr)
                     fields = [col for col in sub_df.columns if col != time_col]
                     if sub_mtype not in parsed.field_tree:
                         parsed.field_tree[sub_mtype] = fields

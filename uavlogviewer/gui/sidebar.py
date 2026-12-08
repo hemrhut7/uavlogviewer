@@ -26,6 +26,7 @@ from uavlogviewer.models.chart_store import (
 )
 from uavlogviewer.tools.plotly_exporter import truncate_text
 from uavlogviewer.tools.log_summary import analyze_log_summary
+from uavlogviewer.tools.write_status import analyze_dsf_from_parsed
 from uavlogviewer.gui.clean_combobox import CleanComboBox
 from uavlogviewer.tools.vibration_fft import (
     compute_fft,
@@ -246,6 +247,7 @@ class SidebarWidget(QWidget):
     open_coord_transform_for_chart_requested = Signal(int)
     open_export_csv_requested = Signal()
     open_param_diff_requested = Signal()
+    open_write_status_requested = Signal()
 
     def __init__(self, chart_store: ChartStore, parent=None):
         super().__init__(parent)
@@ -447,6 +449,46 @@ class SidebarWidget(QWidget):
 
         summary_layout.addWidget(info_card)
 
+        # 4. Write Status Card (DSF / Stream Health)
+        self.write_status_card = QFrame()
+        self.write_status_card.setStyleSheet("""
+            QFrame {
+                background: #f8fafc;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+            }
+        """)
+        ws_layout = QVBoxLayout(self.write_status_card)
+        ws_layout.setContentsMargins(8, 8, 8, 8)
+        ws_layout.setSpacing(4)
+
+        ws_header = QHBoxLayout()
+        ws_title = QLabel("寫入狀態 (Log Write Health)")
+        ws_title.setStyleSheet("font-weight: bold; color: #334155; font-size: 12px; border: none;")
+        ws_header.addWidget(ws_title)
+        ws_header.addStretch()
+
+        self.btn_write_status_detail = QPushButton("檢視詳細")
+        self.btn_write_status_detail.setStyleSheet(
+            "background: #ffffff; color: #0d9488; border: 1px solid #0d9488; "
+            "padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold;"
+        )
+        self.btn_write_status_detail.clicked.connect(self.open_write_status_requested.emit)
+        ws_header.addWidget(self.btn_write_status_detail)
+        ws_layout.addLayout(ws_header)
+
+        self.lbl_write_status_val = QLabel("N/A (未載入 Log 檔案)")
+        self.lbl_write_status_val.setStyleSheet("font-weight: bold; color: #475569; font-size: 12px; border: none;")
+        self.lbl_write_status_val.setWordWrap(True)
+        ws_layout.addWidget(self.lbl_write_status_val)
+
+        self.lbl_write_status_detail = QLabel("載入後將顯示 DSF 掉包與緩衝區狀態")
+        self.lbl_write_status_detail.setStyleSheet("color: #64748b; font-size: 11px; border: none;")
+        self.lbl_write_status_detail.setWordWrap(True)
+        ws_layout.addWidget(self.lbl_write_status_detail)
+
+        summary_layout.addWidget(self.write_status_card)
+
         home_layout.addWidget(self.summary_box)
         home_layout.addStretch()
 
@@ -628,6 +670,11 @@ class SidebarWidget(QWidget):
         self.btn_param_diff.clicked.connect(self.open_param_diff_requested.emit)
         t_layout.addWidget(self.btn_param_diff)
 
+        self.btn_write_status = QPushButton("Log 寫入狀態分析 (Write Status)")
+        self.btn_write_status.setStyleSheet("background: #f5f5f5; color: #171717; border: 1px solid #e5e5e5; padding: 6px; border-radius: 4px;")
+        self.btn_write_status.clicked.connect(self.open_write_status_requested.emit)
+        t_layout.addWidget(self.btn_write_status)
+
         other_layout.addWidget(tools_box)
         other_layout.addStretch()
 
@@ -698,6 +745,8 @@ class SidebarWidget(QWidget):
             or len(self.session.logs) != self._populated_log_count
         ):
             self.populate_field_tree(active.parsed)
+        elif not active and hasattr(self, "lbl_write_status_val"):
+            self._reset_write_status_card()
 
     def on_active_log_changed(self, log_id: int):
         active = self.session.active_log if self.session else None
@@ -1008,6 +1057,44 @@ class SidebarWidget(QWidget):
 
         # 3. Log info update
         self.lbl_log_type_info.setText(f"Log 類型: {summary.log_type.upper()} | 總記錄時長: {summary.total_log_duration:.1f} s")
+
+        # 4. Write status update (only unpacks DSF when lazy)
+        dsf = analyze_dsf_from_parsed(parsed_log)
+        level_colors = {
+            "healthy": ("#f0fdf4", "#bbf7d0", "#166534"),
+            "warning": ("#fffbeb", "#fde68a", "#92400e"),
+            "critical": ("#fef2f2", "#fecaca", "#991b1b"),
+            "unavailable": ("#f8fafc", "#cbd5e1", "#475569"),
+        }
+        bg, border, fg = level_colors.get(dsf.health_level, level_colors["unavailable"])
+        self.write_status_card.setStyleSheet(
+            f"QFrame {{ background: {bg}; border: 1px solid {border}; border-radius: 6px; }}"
+        )
+        self.lbl_write_status_val.setText(dsf.health_label)
+        self.lbl_write_status_val.setStyleSheet(
+            f"font-weight: bold; color: {fg}; font-size: 12px; border: none;"
+        )
+        if dsf.available:
+            fmn_part = f" | FMn_min={dsf.fmn_min} B" if dsf.has_fmn else ""
+            self.lbl_write_status_detail.setText(
+                f"Dp_sum={dsf.dp_sum} (區間 {dsf.dp_nonzero_rows}/{dsf.rows}){fmn_part} | Bytes_mean={dsf.bytes_mean:.0f} B"
+            )
+        else:
+            self.lbl_write_status_detail.setText(
+                f"未含 DSF 訊息（可點「檢視詳細」檢查 {len(parsed_log.field_tree)} 種訊息斷點）"
+            )
+
+    def _reset_write_status_card(self):
+        self.write_status_card.setStyleSheet("""
+            QFrame {
+                background: #f8fafc;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+            }
+        """)
+        self.lbl_write_status_val.setText("N/A (未載入 Log 檔案)")
+        self.lbl_write_status_val.setStyleSheet("font-weight: bold; color: #475569; font-size: 12px; border: none;")
+        self.lbl_write_status_detail.setText("載入後將顯示 DSF 掉包與緩衝區狀態")
 
     def filter_tree(self, text: str):
         query = text.strip().upper()

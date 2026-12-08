@@ -24,6 +24,7 @@ from uavlogviewer.widgets.expression_editor import ExpressionEditorDialog
 from uavlogviewer.widgets.coord_transform_dialog import CoordTransformDialog
 from uavlogviewer.widgets.export_csv_dialog import ExportCsvDialog
 from uavlogviewer.widgets.param_diff_dialog import ParamDiffDialog
+from uavlogviewer.widgets.write_status_dialog import WriteStatusDialog
 
 MAIN_WINDOW_STYLE = """
 QMainWindow { background-color: #fafafa; color: #171717; }
@@ -142,6 +143,7 @@ class MainWindow(QMainWindow):
         self.sidebar.log_close_requested.connect(self.close_log)
         self.sidebar.close_all_requested.connect(self.close_all_logs)
         self.sidebar.open_param_diff_requested.connect(self.open_param_diff)
+        self.sidebar.open_write_status_requested.connect(self.open_write_status_dialog)
         self.sidebar.open_params_requested.connect(self.open_param_viewer)
         self.sidebar.open_messages_requested.connect(self.open_message_viewer)
         self.sidebar.open_expression_requested.connect(self.open_expression_editor)
@@ -324,6 +326,19 @@ class MainWindow(QMainWindow):
             )
             return
         dialog = ParamDiffDialog(self.session, self)
+        dialog.exec_()
+
+    def open_write_status_dialog(self):
+        if not self.parsed_log:
+            QMessageBox.information(self, "No Log Loaded", "Please load a log file first.")
+            return
+        dialog = WriteStatusDialog(
+            self.parsed_log,
+            chart_store=self.chart_store,
+            log_id=self.session.active_log_id,
+            session=self.session,
+            parent=self,
+        )
         dialog.exec_()
 
     def open_param_viewer(self):
